@@ -1,0 +1,376 @@
+================================================================
+  ATOMQUEST — VIDEO SUPPORT PLATFORM
+  Features & Functionality — Complete List
+================================================================
+
+Prepared on: June 13, 2026
+Project Location: /Users/harikiran/Downloads/AtomQuest
+Stack: React 18 + Vite | Node.js + Express | mediasoup SFU | PostgreSQL | Redis
+
+================================================================
+  1. AUTHENTICATION
+================================================================
+
+  - Email + password login for agents and admins
+  - JWT-based authentication (token stored in localStorage)
+  - Token expiry handling — auto-redirects to login on 401
+  - Role-based access: agent, admin
+  - Two demo accounts seeded automatically:
+      Agent : agent@support.local / Agent@123
+      Admin : admin@support.local / Admin@123
+  - Registration endpoint available (/api/auth/register)
+  - Password hashed with bcryptjs (12 rounds)
+
+================================================================
+  2. SESSION MANAGEMENT (AGENT DASHBOARD)
+================================================================
+
+  - Create a new support session with a custom title
+  - Sessions have three statuses: waiting / active / ended
+  - View all sessions grouped by status (Active, Waiting, Ended)
+  - Session cards show:
+      - Title
+      - Status badge (color-coded)
+      - Time since creation
+      - Recording availability indicator
+  - Copy invite link button on each active/waiting session
+  - Invite URL is generated automatically on session creation
+  - Invite link is valid for 24 hours (configurable)
+  - End session button — ends call for all participants
+  - Sessions persist in PostgreSQL database
+
+================================================================
+  3. CUSTOMER JOIN FLOW
+================================================================
+
+  - Customer receives a shareable invite link (no login required)
+  - Invite link format: http://localhost:5173/join/<token>
+  - Invite validation — shows error if link is expired or invalid
+  - Customer enters their display name before joining
+  - Pre-call device check section (expandable):
+      - Live camera preview
+      - Microphone level meter (real-time audio visualization)
+      - Camera selector dropdown
+      - Microphone selector dropdown
+      - Speaker selector dropdown (Chrome/Edge)
+      - Speaker test beep button
+  - On submission, customer receives a JWT and joins the room
+  - Preview stream is stopped cleanly before joining
+  - Customer is redirected to /thank-you after the call ends
+
+================================================================
+  4. VIDEO CALL — MEDIASOUP SFU (SERVER-SIDE ROUTING)
+================================================================
+
+  - ALL media routes through mediasoup SFU server
+  - Zero peer-to-peer connections (verifiable in chrome://webrtc-internals)
+  - WebRTC transport creation with direction tagging (send/recv)
+  - Simulcast video encoding (three layers: 100k / 300k / 900k bitrate)
+  - Audio and video producers created on join
+  - Remote peers consumed via recv transport
+  - Consumers start paused and are resumed after creation
+  - Existing producers consumed when a new peer joins mid-call
+  - Producer replace-track supported (for camera/mic switching)
+  - Peer leave events broadcast to all participants
+  - Transport close and producer close events handled gracefully
+
+================================================================
+  5. CALL ROOM INTERFACE
+================================================================
+
+  - Dark-themed full-screen call UI
+  - Top bar showing:
+      - Session title
+      - Live call duration timer (mm:ss / hh:mm:ss)
+      - Network quality indicator (3-bar signal, color-coded)
+      - REC badge when recording is active
+  - Video layouts:
+      - Solo view (just yourself) with waiting message
+      - 1:1 view — remote peer full screen, local PiP (bottom-right)
+      - Multi-party grid (up to 3 columns)
+  - VideoTile component for each participant:
+      - Live video stream
+      - Avatar with first-letter initial when camera is off
+      - Name label overlay (with "(You)" for local)
+      - Mute indicator badge (red mic-off icon)
+  - Reconnect banner when a peer temporarily disconnects
+  - Media error banner (camera denied, audio only mode, etc.)
+
+================================================================
+  6. CALL CONTROLS
+================================================================
+
+  Microphone toggle:
+  - Mute / Unmute button
+  - Pauses mediasoup audio producer
+  - Red highlight when muted
+
+  Camera toggle:
+  - Stop Cam / Start Cam button
+  - Stops the actual hardware track (camera indicator light turns OFF)
+  - Re-acquires camera via getUserMedia on resume
+  - Uses replaceTrack to hot-swap without rejoining
+  - Remembers last used camera device ID
+
+  Chat toggle:
+  - Opens/closes chat sidebar panel
+  - Unread message badge (count shown on button)
+
+  Recording (agent only):
+  - Start Recording button
+  - Stop Recording button
+  - Red pulsing REC badge shown in header while recording
+  - Recording triggers FFmpeg pipeline via mediasoup PlainTransport
+
+  Leave / End session:
+  - Agents see both "Leave" and "End" buttons
+  - "Leave" exits the room but keeps session active
+  - "End" terminates the session for all participants
+  - Customers see one "Leave Call" button
+
+  Device settings:
+  - Gear icon opens floating device panel
+  - Change camera mid-call (uses replaceTrack)
+  - Change microphone mid-call (uses replaceTrack)
+  - Change speaker output (Chrome/Edge only, setSinkId)
+  - Live camera preview in settings panel
+  - Real-time microphone level meter (AudioContext AnalyserNode)
+  - Speaker test beep button
+
+================================================================
+  7. IN-CALL CHAT
+================================================================
+
+  - Real-time chat via Socket.io
+  - Messages broadcast to all participants in the session room
+  - Sender name and role displayed per message
+  - Timestamps on each message
+  - Auto-scroll to latest message
+  - Unread message counter on chat toggle button
+  - Chat history fetched on join (persistent in PostgreSQL)
+
+================================================================
+  8. RECORDING
+================================================================
+
+  - Agent clicks Record button to start
+  - mediasoup PlainTransport created for audio and video
+  - FFmpeg allocated separate UDP ports (20000-20200 range)
+  - transport.connect() points mediasoup → FFmpeg listening ports
+  - SDP files written per-stream and passed to FFmpeg as input
+  - Output: MP4 with AAC audio (transcoded from Opus) + copied video
+  - movflags: frag_keyframe + empty_moov + faststart for streaming
+  - Agent clicks Stop to end recording
+  - FFmpeg receives 'q' signal for graceful shutdown
+  - Recording status transitions: recording → processing → ready
+  - Status always resolves to ready or failed (never stuck)
+  - File path saved to PostgreSQL recordings table
+
+================================================================
+  9. RECORDING DOWNLOAD
+================================================================
+
+  - "Download Recording" button appears on ended session cards
+  - GET /api/sessions/:id/recording returns recording metadata
+  - Download uses authenticated fetch (Bearer token) → blob URL
+  - File streamed from server with Content-Length header
+  - Download works for status: ready or processing
+  - Filename: recording-<sessionId>.mp4
+  - Toast notification confirms download started
+
+================================================================
+  10. AI POST-CALL SUMMARY (OPTIONAL)
+================================================================
+
+  - Triggered automatically after recording stops
+  - Step 1: Whisper API transcribes the MP4 audio → text
+  - Step 2: GPT-4o-mini generates structured summary:
+      - Main issue described by customer
+      - Resolution or outcome
+      - Customer sentiment (positive / neutral / negative)
+      - Action items / follow-ups
+  - Summary and transcript saved to recordings table
+  - Works only when OPENAI_API_KEY is set in .env
+  - If no API key: recording is still marked ready, summary skipped
+
+================================================================
+  11. NETWORK QUALITY INDICATOR
+================================================================
+
+  - RTT-based signal strength shown in top bar during call
+  - 3-bar indicator, color-coded:
+      Green  = Good  (RTT < 150ms)
+      Yellow = Fair  (RTT < 300ms)
+      Red    = Poor  (RTT >= 300ms)
+  - Updates periodically using mediasoup transport stats
+
+================================================================
+  12. RECONNECT GRACE WINDOW
+================================================================
+
+  - If a peer disconnects, a 30-second grace window starts
+  - Banner shown to remaining participants: "X lost connection…"
+  - If peer reconnects within grace window, call resumes seamlessly
+  - No session end, no media restart required
+  - Grace period configurable via RECONNECT_GRACE_SECONDS in .env
+
+================================================================
+  13. ADMIN DASHBOARD
+================================================================
+
+  - Separate admin role with metrics view
+  - GET /api/admin/metrics returns:
+      - Active session count
+      - Waiting session count
+      - Ended session count
+      - Total sessions
+      - Total recordings
+      - Connected participants
+      - Live rooms
+      - Connected peers
+
+================================================================
+  14. REAL-TIME EVENTS (SOCKET.IO)
+================================================================
+
+  Events broadcast to session room participants:
+  - newProducer        — new peer started streaming
+  - producerClosed     — peer stopped a stream
+  - peerLeft           — peer left the room
+  - sessionEnded       — agent ended the session
+  - recordingStarted   — recording began
+  - recordingStopped   — recording stopped
+  - peerTemporarilyLeft — peer disconnected (grace window started)
+  - newMessage         — chat message received
+  - iceConnectionFailed — ICE connection issue
+
+================================================================
+  15. API ENDPOINTS
+================================================================
+
+  Auth:
+  POST   /api/auth/login              Login with email + password
+  POST   /api/auth/register           Register new agent account
+
+  Sessions:
+  POST   /api/sessions                Create new session (agent)
+  GET    /api/sessions                List agent's sessions
+  GET    /api/sessions/:id            Get single session details
+  POST   /api/sessions/:id/end        End session (agent)
+  POST   /api/sessions/:id/record/start   Start recording
+  POST   /api/sessions/:id/record/stop    Stop recording
+  GET    /api/sessions/:id/recording      Get recording status
+
+  Invite:
+  GET    /api/invite/:token           Validate invite token
+  POST   /api/invite/:token/join      Customer join (get JWT)
+
+  Recordings:
+  GET    /api/recordings/:id          Get recording details
+  GET    /api/recordings/:id/download Download MP4 file (authenticated)
+
+  Admin:
+  GET    /api/admin/metrics           Live metrics (admin only)
+
+  System:
+  GET    /health                      Server health check
+  GET    /metrics                     Prometheus-compatible metrics
+
+================================================================
+  16. DATABASE SCHEMA (PostgreSQL)
+================================================================
+
+  users                — id, email, password_hash, name, role, created_at
+  sessions             — id, agent_id, title, status, invite_token, invite_expires_at, started_at, ended_at, created_at
+  session_participants — id, session_id, participant_name, role, joined_at, left_at
+  chat_messages        — id, session_id, sender_name, sender_role, content, message_type, created_at
+  recordings           — id, session_id, status, file_path, duration_seconds, transcript, ai_summary, created_at, completed_at
+
+================================================================
+  17. INFRASTRUCTURE
+================================================================
+
+  Redis:
+  - Session state and recording tracking
+  - Rate limiting
+  - Installed natively via Homebrew (no Docker required)
+  - Runs as macOS system service (auto-starts on login)
+
+  PostgreSQL:
+  - All persistent data
+  - Installed natively via Homebrew (no Docker required)
+  - Runs as macOS system service (auto-starts on login)
+
+  FFmpeg:
+  - Installed at /opt/homebrew/bin/ffmpeg
+  - Used for recording pipeline
+  - Receives RTP from mediasoup PlainTransport on ports 20000-20200
+
+  mediasoup:
+  - SFU (Selective Forwarding Unit)
+  - WebRTC ports: 10000-10100 UDP
+  - Workers spin up per session room
+  - Announced IP: 127.0.0.1 (local dev)
+
+  Startup:
+  - Single command: ./start.sh
+  - Starts Redis → PostgreSQL → Backend server → Vite frontend
+  - No Docker dependency
+
+================================================================
+  18. ENVIRONMENT VARIABLES (.env)
+================================================================
+
+  PORT                       Backend port (default: 3001)
+  CLIENT_URL                 Frontend URL (default: http://localhost:5173)
+  JWT_SECRET                 Secret key for signing JWTs
+  JWT_EXPIRES_IN             Token lifetime (default: 8h)
+  INVITE_TOKEN_EXPIRES_HOURS Invite link validity (default: 24)
+  DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD
+  REDIS_URL                  Redis connection string
+  MEDIASOUP_LISTEN_IP        mediasoup bind IP (0.0.0.0)
+  MEDIASOUP_ANNOUNCED_IP     Public/LAN IP for WebRTC candidates
+  MEDIASOUP_RTC_MIN_PORT     UDP port range start (10000)
+  MEDIASOUP_RTC_MAX_PORT     UDP port range end (10100)
+  RECORDINGS_DIR             Directory to save MP4 files
+  FFMPEG_PATH                Path to ffmpeg binary
+  OPENAI_API_KEY             Optional — enables AI summaries
+  RECONNECT_GRACE_SECONDS    Grace window for reconnect (30)
+
+================================================================
+  19. PAGES / ROUTES (FRONTEND)
+================================================================
+
+  /login                     Login page for agents/admins
+  /dashboard                 Agent dashboard (sessions list)
+  /room/:sessionId           Video call room
+  /join/:token               Customer join page (no login needed)
+  /thank-you                 Post-call page for customers
+  /admin                     Admin metrics dashboard
+
+================================================================
+  20. POSSIBLE IMPROVEMENTS (FUTURE IDEAS)
+================================================================
+
+  - Screen sharing support (getDisplayMedia)
+  - Whiteboard / annotation overlay during calls
+  - File transfer in chat
+  - Call queue and waiting room UI
+  - Mobile-responsive layout for customer join page
+  - TURN server integration for NAT traversal (production)
+  - Email notification to customer with invite link
+  - Multiple agents per session (conference mode)
+  - Recording playback inside the dashboard
+  - Webhook callbacks on session end / recording ready
+  - End-to-end tests (Playwright / Cypress)
+  - Docker Compose for one-command production deployment
+  - HTTPS / WSS with Let's Encrypt for LAN / internet use
+  - Push notifications when customer joins
+  - Session notes / agent annotations
+  - CRM integration (Salesforce, Zendesk)
+  - Custom branding (logo, colors) per organization
+  - Analytics dashboard (avg call duration, CSAT scores)
+
+================================================================
+  END OF DOCUMENT
+================================================================
